@@ -10,27 +10,69 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Official Sketchware-Pro Base
+      - name: Checkout Official Sketchware-Pro (For Missing Build Modules Only)
         uses: actions/checkout@v4
         with:
           repository: Sketchware-Pro/Sketchware-Pro
           submodules: recursive
+          path: official_base
 
-      - name: Overlay Your Custom Project Files
+      - name: Setup Your Custom Project and Restore Missing Build Modules
         run: |
           pip install gdown
           gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O custom_project.zip
-          mkdir -p custom_temp
-          unzip -q -o custom_project.zip -d custom_temp
+          unzip -q -o custom_project.zip
           rm custom_project.zip
 
-          # تحديد المجلد الرئيسي داخل الأرشيف ونسخ جميع ملفاتك المعدلة فوق القاعدة الرسمية
-          SRC_DIR="custom_temp"
-          if [ -d "custom_temp/Sketchware-Pro" ]; then
-            SRC_DIR="custom_temp/Sketchware-Pro"
+          if [ -d "Sketchware-Pro" ]; then
+            mv Sketchware-Pro/* Sketchware-Pro/.* . 2>/dev/null || true
+            rmdir Sketchware-Pro
           fi
-          cp -rf "$SRC_DIR"/* .
-          rm -rf custom_temp
+
+          # نسخ حزم البناء الناقصة فقط من النسخة الرسمية دون استبدال تعديلاتك
+          mkdir -p app/src/main/java/mod/hey/studios app/src/main/java/mod/jbk app/src/main/java/mod/pranav
+          cp -rn official_base/app/src/main/java/mod/hey/studios/build app/src/main/java/mod/hey/studios/ 2>/dev/null || true
+          cp -rn official_base/app/src/main/java/mod/jbk/build app/src/main/java/mod/jbk/ 2>/dev/null || true
+          cp -rn official_base/app/src/main/java/mod/pranav/build app/src/main/java/mod/pranav/ 2>/dev/null || true
+          cp -rn official_base/app/src/main/java/mod/build app/src/main/java/mod/ 2>/dev/null || true
+          rm -rf official_base
+
+          # ضمان وجود قيم افتراضية لجميع النصوص (strings) في values/strings.xml
+          python3 - << 'PYEOF'
+          import os, glob, xml.etree.ElementTree as ET
+
+          default_strings_path = "app/src/main/res/values/strings.xml"
+          os.makedirs(os.path.dirname(default_strings_path), exist_ok=True)
+
+          existing_names = set()
+          if os.path.exists(default_strings_path):
+              tree = ET.parse(default_strings_path)
+              root = tree.getroot()
+              for elem in root.findall("string"):
+                  existing_names.add(elem.get("name"))
+          else:
+              root = ET.Element("resources")
+              tree = ET.ElementTree(root)
+
+          for path in glob.glob("app/src/main/res/values-*/strings.xml"):
+              t = ET.parse(path)
+              for elem in t.getroot().findall("string"):
+                  name = elem.get("name")
+                  if name and name not in existing_names:
+                      root.append(elem)
+                      existing_names.add(name)
+
+          tree.write(default_strings_path, encoding="utf-8", xml_declaration=True)
+
+          # تصحيح توافق الأنواع في DependencyResolver.kt
+          resolver = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
+          if os.path.exists(resolver):
+              txt = open(resolver).read()
+              txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })")
+              txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
+              open(resolver, "w").write(txt)
+          PYEOF
+
           chmod +x gradlew
 
       - name: Set up JDK 21
@@ -39,20 +81,8 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Fix DependencyResolver Type and Build APK
-        run: |
-          # إصلاح توافق الأنواع في DependencyResolver.kt إن وجد
-          if [ -f "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt" ]; then
-            python3 -c '
-          p = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
-          txt = open(p).read()
-          txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })")
-          txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
-          open(p, "w").write(txt)
-          '
-          fi
-
-          ./gradlew assembleDebug
+      - name: Build Custom Debug APK
+        run: ./gradlew assembleDebug
 
       - name: Upload Custom APK
         uses: actions/upload-artifact@v4
