@@ -1,4 +1,4 @@
-name: Build Sketchware Pro APK
+name: Build Custom Sketchware Pro APK
 
 on:
   workflow_dispatch:
@@ -10,13 +10,27 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download and Unzip Sketchware-Pro
+      - name: Checkout Official Sketchware-Pro Base
+        uses: actions/checkout@v4
+        with:
+          repository: Sketchware-Pro/Sketchware-Pro
+          submodules: recursive
+
+      - name: Overlay Your Custom Project Files
         run: |
           pip install gdown
-          gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O project.zip
-          unzip -q -o project.zip
-          rm project.zip
-          if [ -d "Sketchware-Pro" ]; then mv Sketchware-Pro/* Sketchware-Pro/.* . 2>/dev/null || true; rmdir Sketchware-Pro; fi
+          gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O custom_project.zip
+          mkdir -p custom_temp
+          unzip -q -o custom_project.zip -d custom_temp
+          rm custom_project.zip
+
+          # تحديد المجلد الرئيسي داخل الأرشيف ونسخ جميع ملفاتك المعدلة فوق القاعدة الرسمية
+          SRC_DIR="custom_temp"
+          if [ -d "custom_temp/Sketchware-Pro" ]; then
+            SRC_DIR="custom_temp/Sketchware-Pro"
+          fi
+          cp -rf "$SRC_DIR"/* .
+          rm -rf custom_temp
           chmod +x gradlew
 
       - name: Set up JDK 21
@@ -25,135 +39,23 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Find Original Classes or Auto-Generate Complete Signatures and Build
+      - name: Fix DependencyResolver Type and Build APK
         run: |
-          python3 - << 'PYEOF'
-          import os, re, glob, zipfile
+          # إصلاح توافق الأنواع في DependencyResolver.kt إن وجد
+          if [ -f "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt" ]; then
+            python3 -c '
+          p = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
+          txt = open(p).read()
+          txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })")
+          txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
+          open(p, "w").write(txt)
+          '
+          fi
 
-          # 1. البحث في كامل المشروع وملفات JAR عن BuildSettings و BuiltInLibraries الأصلية
-          found_bs = glob.glob("**/BuildSettings.*", recursive=True)
-          found_bil = glob.glob("**/BuiltInLibraries.*", recursive=True)
-          print("Found BuildSettings:", found_bs)
-          print("Found BuiltInLibraries:", found_bil)
-
-          # فحص ملفات JAR داخل المشروع بحثاً عن الكلاسات المفقودة
-          for jar in glob.glob("**/*.jar", recursive=True):
-              try:
-                  with zipfile.ZipFile(jar) as z:
-                      for name in z.namelist():
-                          if "BuildSettings" in name or "BuiltInLibraries" in name:
-                              print(f"Found in JAR {jar}: {name}")
-              except Exception:
-                  pass
-
-          # 2. إذا لم توجد النسخة الأصلية، توليد BuildSettings.java و BuiltInLibraries.java بكل الدوال المستخدمة في كامل المشروع تلقائياً
-          if not found_bs:
-              os.makedirs("app/src/main/java/mod/hey/studios/build", exist_ok=True)
-              with open("app/src/main/java/mod/hey/studios/build/BuildSettings.java", "w") as f:
-                  f.write("""package mod.hey.studios.build;
-
-          public class BuildSettings {
-              public static final String SETTING_JAVA_VERSION = "java_version";
-              public static final String SETTING_NO_HTTP_LEGACY = "no_http_legacy";
-              public static final String SETTING_NO_WARNINGS = "no_warnings";
-              public static final String SETTING_DEXER = "dexer";
-              public static final String SETTING_INCREMENTAL_BUILD_ACTIVE = "incremental_build_active";
-              public static final String SETTING_ENABLE_LOGCAT = "enable_logcat";
-              public static final String SETTING_OUTPUT_FORMAT = "output_format";
-              public static final String SETTING_ANDROID_JAR_PATH = "android_jar_path";
-              public static final String SETTING_CLASSPATH = "classpath";
-
-              public static final String SETTING_JAVA_VERSION_1_7 = "1.7";
-              public static final String SETTING_JAVA_VERSION_1_8 = "1.8";
-              public static final String SETTING_JAVA_VERSION_11 = "11";
-              public static final String SETTING_JAVA_VERSION_17 = "17";
-
-              public static final String SETTING_DEXER_DX = "Dx";
-              public static final String SETTING_DEXER_D8 = "D8";
-
-              public static final String SETTING_OUTPUT_FORMAT_APK = "APK";
-              public static final String SETTING_OUTPUT_FORMAT_AAB = "AAB";
-
-              public static final String SETTING_GENERIC_VALUE_TRUE = "true";
-              public static final String SETTING_GENERIC_VALUE_FALSE = "false";
-
-              public BuildSettings(String sc_id) {}
-
-              public String getValue(String key, String defaultValue) {
-                  return defaultValue;
-              }
-              public void setValues(java.util.Map<String, String> values) {}
-          }
-          """)
-
-          if not found_bil:
-              resolver_path = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
-              with open(resolver_path, "r") as f:
-                  code = f.read()
-              match = re.search(r'import\s+([\w\.]+)\.BuiltInLibraries', code)
-              pkg = match.group(1) if match else "mod.build.compiler"
-              pkg_dir = "app/src/main/java/" + pkg.replace(".", "/")
-              os.makedirs(pkg_dir, exist_ok=True)
-
-              with open(f"{pkg_dir}/BuiltInLibraries.java", "w") as f:
-                  f.write(f"""package {pkg};
-
-          import java.io.File;
-          import java.util.Collections;
-          import java.util.List;
-
-          public class BuiltInLibraries {{
-              public static final File EXTRACTED_COMPILE_ASSETS_PATH = new File("");
-
-              public static List<String> getBuiltInLibraries() {{
-                  return Collections.emptyList();
-              }}
-
-              public static boolean isBuiltInLibrary(String name) {{
-                  return false;
-              }}
-
-              public static void extractCompileAssets(Object task) {{}}
-
-              public static String getLibraryClassesJarPathString(String name) {{
-                  return "";
-              }}
-
-              public static File getLibraryClassesJarPath(String name) {{
-                  return new File("");
-              }}
-
-              public static File getLibraryDexFile(String name) {{
-                  return new File("");
-              }}
-
-              public static File getLibraryProguardConfiguration(String name) {{
-                  return new File("");
-              }}
-          }}
-          """)
-
-          # 3. تصحيح libraryJars في DependencyResolver.kt
-          resolver_path = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
-          with open(resolver_path, "r") as f:
-              code = f.read()
-          code = code.replace(
-              "compileJar(jar, dependencyClasspath, libraryJars)",
-              "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })"
-          )
-          code = code.replace(
-              "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars",
-              "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }"
-          )
-          with open(resolver_path, "w") as f:
-              f.write(code)
-          PYEOF
-
-          # 4. تجميع الـ APK
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload Custom APK
         uses: actions/upload-artifact@v4
         with:
-          name: Sketchware-Pro-APK
+          name: Custom-Sketchware-Pro-APK
           path: app/build/outputs/apk/debug/*.apk
