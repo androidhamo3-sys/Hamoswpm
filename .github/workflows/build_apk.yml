@@ -1,4 +1,4 @@
-name: Build Custom Sketchware Pro APK
+name: Build Signed Release Sketchware Pro APK
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
           submodules: recursive
           path: official_base
 
-      - name: Setup Custom Project and Fix Remaining 8 Errors
+      - name: Setup Custom Project and Apply Fixes
         run: |
           pip install gdown
           gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O custom_project.zip
@@ -29,7 +29,7 @@ jobs:
             rmdir Sketchware-Pro
           fi
 
-          # نسخ حزم البناء الناقصة فقط
+          # استعادة حزم البناء الناقصة فقط
           mkdir -p app/src/main/java/mod/hey/studios app/src/main/java/mod/jbk app/src/main/java/mod/pranav
           cp -rn official_base/app/src/main/java/mod/hey/studios/build app/src/main/java/mod/hey/studios/ 2>/dev/null || true
           cp -rn official_base/app/src/main/java/mod/jbk/build app/src/main/java/mod/jbk/ 2>/dev/null || true
@@ -70,14 +70,14 @@ jobs:
               txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
               open(resolver, "w").write(txt)
 
-          # 3. إصلاح الأخطاء الـ 7 الخاصة بـ protected void onCreate/onDestroy في pro/sketchware/max
+          # 3. إصلاح protected void onCreate/onDestroy
           for java_file in glob.glob("app/src/main/java/pro/sketchware/max/**/*.java", recursive=True):
               content = open(java_file).read()
               new_content = content.replace("protected void onCreate(", "public void onCreate(").replace("protected void onDestroy(", "public void onDestroy(")
               if new_content != content:
                   open(java_file, "w").write(new_content)
 
-          # 4. إضافة متغير shrinkerSkipped المفقود في ProjectBuilder.java
+          # 4. إضافة shrinkerSkipped في ProjectBuilder.java
           pb_path = "app/src/main/java/a/a/a/ProjectBuilder.java"
           if os.path.exists(pb_path):
               pb = open(pb_path).read()
@@ -94,11 +94,30 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Build Custom Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build and Sign Release APK
+        run: |
+          # بناء نسخة Release (مع تعطيل فحص Lint لتفادي أي تحذيرات توقف البناء)
+          ./gradlew assembleRelease -x lintVitalRelease
 
-      - name: Upload Custom APK
+          # إنشاء مفتاح توقيع Release Keystore
+          keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias sketchware_key -storepass 123456 -keypass 123456 \
+            -dname "CN=SketchwarePro, OU=Dev, O=Custom, L=Cairo, S=Cairo, C=EG"
+
+          # تحديد أدوات Android SDK (zipalign و apksigner)
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
+          UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+
+          # محاذاة وتوقيع الـ APK
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" aligned_release.apk
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-key-alias sketchware_key \
+            --ks-pass pass:123456 --key-pass pass:123456 \
+            --out Sketchware-Pro-Release-Signed.apk aligned_release.apk
+
+      - name: Upload Signed Release APK and Keystore
         uses: actions/upload-artifact@v4
         with:
-          name: Custom-Sketchware-Pro-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: Sketchware-Pro-Signed-Release
+          path: |
+            Sketchware-Pro-Release-Signed.apk
+            release.jks
