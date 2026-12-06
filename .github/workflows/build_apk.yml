@@ -13,7 +13,7 @@ jobs:
       - name: Download and Unzip Sketchware-Pro
         run: |
           pip install gdown
-          gdown --id 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O project.zip
+          gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O project.zip
           unzip -q -o project.zip
           rm project.zip
           if [ -d "Sketchware-Pro" ]; then mv Sketchware-Pro/* Sketchware-Pro/.* . 2>/dev/null || true; rmdir Sketchware-Pro; fi
