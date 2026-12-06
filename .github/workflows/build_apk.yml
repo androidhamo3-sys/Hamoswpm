@@ -25,8 +25,30 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Fix JAR Dependencies and Build
+        run: |
+          # 1. التأكد من إضافة ملفات libs/*.jar في app/build.gradle
+          if ! grep -q "fileTree(dir: 'libs'" app/build.gradle* ; then
+            sed -i "/dependencies {/a \    implementation fileTree(dir: 'libs', include: ['*.jar'])" app/build.gradle*
+          fi
+
+          # 2. البحث جوه ملفات الـ jar عن مكان BuildSettings
+          JAR_CLASS=$(for f in app/libs/*.jar; do jar tf "$f" | grep "BuildSettings.class"; done | head -n 1)
+          echo "Found in JAR: $JAR_CLASS"
+
+          # 3. استخراج الباكدج الصحيح وتعديله في ملفات Kotlin لو مختلف
+          if [ -n "$JAR_CLASS" ]; then
+            PKG=$(dirname "$JAR_CLASS" | tr '/' '.')
+            echo "Correct Package: $PKG"
+            sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/hey/studios/compiler/kotlin/KotlinCompiler.kt
+            sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+          fi
+
+          # 4. طباعة السطور 185-260 من DependencyResolver لإصلاح List<File>
+          sed -n '185,260p' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+
+          # 5. محاولة البناء
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
