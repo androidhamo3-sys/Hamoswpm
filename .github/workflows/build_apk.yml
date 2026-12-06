@@ -31,6 +31,37 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Create Mock google-services.json for Release
+        run: |
+          PKG_NAME=$(grep -m 1 "applicationId" app/build.gradle* | sed -E 's/.*["'\'']([^"'\'']+)["'\''].*/\1/')
+          [ -z "$PKG_NAME" ] && PKG_NAME="pro.sketchware.max"
+
+          cat << EOF > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "sketchware-pro-mock",
+              "storage_bucket": "https://appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "$PKG_NAME"
+                  }
+                },
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyKeyForBuild000000000000000"
+                  }
+                ]
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+
       - name: Build and Sign Release APK
         run: |
           ./gradlew assembleRelease
