@@ -17,7 +17,7 @@ jobs:
           submodules: recursive
           path: official_base
 
-      - name: Setup Your Custom Project and Restore Missing Build Modules
+      - name: Setup Custom Project and Fix Remaining 8 Errors
         run: |
           pip install gdown
           gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O custom_project.zip
@@ -29,7 +29,7 @@ jobs:
             rmdir Sketchware-Pro
           fi
 
-          # نسخ حزم البناء الناقصة فقط من النسخة الرسمية دون استبدال تعديلاتك
+          # نسخ حزم البناء الناقصة فقط
           mkdir -p app/src/main/java/mod/hey/studios app/src/main/java/mod/jbk app/src/main/java/mod/pranav
           cp -rn official_base/app/src/main/java/mod/hey/studios/build app/src/main/java/mod/hey/studios/ 2>/dev/null || true
           cp -rn official_base/app/src/main/java/mod/jbk/build app/src/main/java/mod/jbk/ 2>/dev/null || true
@@ -37,13 +37,12 @@ jobs:
           cp -rn official_base/app/src/main/java/mod/build app/src/main/java/mod/ 2>/dev/null || true
           rm -rf official_base
 
-          # ضمان وجود قيم افتراضية لجميع النصوص (strings) في values/strings.xml
           python3 - << 'PYEOF'
           import os, glob, xml.etree.ElementTree as ET
 
+          # 1. دمج النصوص الافتراضية في values/strings.xml
           default_strings_path = "app/src/main/res/values/strings.xml"
           os.makedirs(os.path.dirname(default_strings_path), exist_ok=True)
-
           existing_names = set()
           if os.path.exists(default_strings_path):
               tree = ET.parse(default_strings_path)
@@ -61,16 +60,30 @@ jobs:
                   if name and name not in existing_names:
                       root.append(elem)
                       existing_names.add(name)
-
           tree.write(default_strings_path, encoding="utf-8", xml_declaration=True)
 
-          # تصحيح توافق الأنواع في DependencyResolver.kt
+          # 2. تصحيح DependencyResolver.kt
           resolver = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
           if os.path.exists(resolver):
               txt = open(resolver).read()
               txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })")
               txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
               open(resolver, "w").write(txt)
+
+          # 3. إصلاح الأخطاء الـ 7 الخاصة بـ protected void onCreate/onDestroy في pro/sketchware/max
+          for java_file in glob.glob("app/src/main/java/pro/sketchware/max/**/*.java", recursive=True):
+              content = open(java_file).read()
+              new_content = content.replace("protected void onCreate(", "public void onCreate(").replace("protected void onDestroy(", "public void onDestroy(")
+              if new_content != content:
+                  open(java_file, "w").write(new_content)
+
+          # 4. إضافة متغير shrinkerSkipped المفقود في ProjectBuilder.java
+          pb_path = "app/src/main/java/a/a/a/ProjectBuilder.java"
+          if os.path.exists(pb_path):
+              pb = open(pb_path).read()
+              if "shrinkerSkipped" not in pb:
+                  pb = pb.replace("public class ProjectBuilder {", "public class ProjectBuilder {\n    public boolean shrinkerSkipped = false;", 1)
+                  open(pb_path, "w").write(pb)
           PYEOF
 
           chmod +x gradlew
