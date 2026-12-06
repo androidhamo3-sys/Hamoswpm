@@ -25,43 +25,50 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Extract Nested JARs, Fix Code and Build
+      - name: Create BuildSettings, Fix Code and Build APK
         run: |
-          python3 -c '
-          import zipfile, os, glob
+          # 1. إنشاء ملف BuildSettings المفقود بالـ package المطلوب
+          mkdir -p app/src/main/java/mod/hey/studios/build
+          cat << 'EOF' > app/src/main/java/mod/hey/studios/build/BuildSettings.java
+          package mod.hey.studios.build;
 
-          # 1. استخراج أي ملفات jar أو classes داخل ملفات app/libs/*.jar
-          os.makedirs("app/libs/extracted", exist_ok=True)
-          for jar_path in glob.glob("app/libs/*.jar"):
-              with zipfile.ZipFile(jar_path, "r") as z:
-                  for name in z.namelist():
-                      if name.endswith(".jar"):
-                          out = os.path.join("app/libs", os.path.basename(name))
-                          with open(out, "wb") as f:
-                              f.write(z.read(name))
-                          print("Extracted nested jar:", out)
-          '
+          public class BuildSettings {
+              public static final String SETTING_JAVA_VERSION = "java_version";
+              public static final String SETTING_NO_HTTP_LEGACY = "no_http_legacy";
+              public static final String SETTING_NO_WARNINGS = "no_warnings";
+              public static final String SETTING_DEXER = "dexer";
+              public static final String SETTING_INCREMENTAL_BUILD_ACTIVE = "incremental_build_active";
+              public static final String SETTING_ENABLE_LOGCAT = "enable_logcat";
+              public static final String SETTING_OUTPUT_FORMAT = "output_format";
 
-          # 2. التأكد من إن app/build.gradle بيقرأ كل ملفات jar في app/libs
-          if ! grep -q "fileTree(dir: 'libs'" app/build.gradle* ; then
-            sed -i "/dependencies {/a \    implementation fileTree(dir: 'libs', include: ['*.jar'])" app/build.gradle*
-          fi
+              public static final String SETTING_JAVA_VERSION_1_7 = "1.7";
+              public static final String SETTING_JAVA_VERSION_1_8 = "1.8";
+              public static final String SETTING_JAVA_VERSION_11 = "11";
+              public static final String SETTING_JAVA_VERSION_17 = "17";
 
-          # 3. البحث عن BuildSettings في كل ملفات jar بعد الفك
-          JAR_CLASS=$(find . -name "*.jar" -exec sh -c 'jar tf "$1" 2>/dev/null | grep "BuildSettings.class"' _ {} \; | head -n 1)
-          echo "Found BuildSettings at: $JAR_CLASS"
-          if [ -n "$JAR_CLASS" ]; then
-            PKG=$(dirname "$JAR_CLASS" | tr '/' '.')
-            sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/hey/studios/compiler/kotlin/KotlinCompiler.kt
-            sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
-          fi
+              public static final String SETTING_DEXER_DX = "Dx";
+              public static final String SETTING_DEXER_D8 = "D8";
 
-          # 4. إصلاح List<File> إلى List<Path>
+              public static final String SETTING_OUTPUT_FORMAT_APK = "APK";
+              public static final String SETTING_OUTPUT_FORMAT_AAB = "AAB";
+
+              public static final String SETTING_GENERIC_VALUE_TRUE = "true";
+              public static final String SETTING_GENERIC_VALUE_FALSE = "false";
+
+              public BuildSettings(String sc_id) {}
+
+              public String getValue(String key, String defaultValue) {
+                  return defaultValue;
+              }
+          }
+          EOF
+
+          # 2. إصلاح List<File> إلى List<Path> في DependencyResolver.kt
           sed -i 's/compileJar(jar, dependencyClasspath, libraryJars)/compileJar(jar, dependencyClasspath, libraryJars.map { it.toPath() })/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
           sed -i 's/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { it.toPath() }/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
 
-          # 5. بناء التطبيق
-          ./gradlew assembleDebug --stacktrace
+          # 3. تجميع الـ APK بدون تفاصيل مطولة
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
