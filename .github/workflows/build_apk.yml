@@ -25,29 +25,42 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Fix JAR Dependencies and Build
+      - name: Extract Nested JARs, Fix Code and Build
         run: |
-          # 1. التأكد من إضافة ملفات libs/*.jar في app/build.gradle
+          python3 -c '
+          import zipfile, os, glob
+
+          # 1. استخراج أي ملفات jar أو classes داخل ملفات app/libs/*.jar
+          os.makedirs("app/libs/extracted", exist_ok=True)
+          for jar_path in glob.glob("app/libs/*.jar"):
+              with zipfile.ZipFile(jar_path, "r") as z:
+                  for name in z.namelist():
+                      if name.endswith(".jar"):
+                          out = os.path.join("app/libs", os.path.basename(name))
+                          with open(out, "wb") as f:
+                              f.write(z.read(name))
+                          print("Extracted nested jar:", out)
+          '
+
+          # 2. التأكد من إن app/build.gradle بيقرأ كل ملفات jar في app/libs
           if ! grep -q "fileTree(dir: 'libs'" app/build.gradle* ; then
             sed -i "/dependencies {/a \    implementation fileTree(dir: 'libs', include: ['*.jar'])" app/build.gradle*
           fi
 
-          # 2. البحث جوه ملفات الـ jar عن مكان BuildSettings
-          JAR_CLASS=$(for f in app/libs/*.jar; do jar tf "$f" | grep "BuildSettings.class"; done | head -n 1)
-          echo "Found in JAR: $JAR_CLASS"
-
-          # 3. استخراج الباكدج الصحيح وتعديله في ملفات Kotlin لو مختلف
+          # 3. البحث عن BuildSettings في كل ملفات jar بعد الفك
+          JAR_CLASS=$(find . -name "*.jar" -exec sh -c 'jar tf "$1" 2>/dev/null | grep "BuildSettings.class"' _ {} \; | head -n 1)
+          echo "Found BuildSettings at: $JAR_CLASS"
           if [ -n "$JAR_CLASS" ]; then
             PKG=$(dirname "$JAR_CLASS" | tr '/' '.')
-            echo "Correct Package: $PKG"
             sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/hey/studios/compiler/kotlin/KotlinCompiler.kt
             sed -i "s/mod.hey.studios.build/$PKG/g" app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
           fi
 
-          # 4. طباعة السطور 185-260 من DependencyResolver لإصلاح List<File>
-          sed -n '185,260p' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+          # 4. إصلاح List<File> إلى List<Path>
+          sed -i 's/compileJar(jar, dependencyClasspath, libraryJars)/compileJar(jar, dependencyClasspath, libraryJars.map { it.toPath() })/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+          sed -i 's/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { it.toPath() }/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
 
-          # 5. محاولة البناء
+          # 5. بناء التطبيق
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
