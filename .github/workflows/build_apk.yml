@@ -33,7 +33,7 @@ jobs:
 
       - name: Build and Sign Release APK
         run: |
-          ./gradlew assembleRelease -x lintVitalRelease
+          ./gradlew assembleRelease
 
           keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 \
             -alias sketchware_key -storepass 123456 -keypass 123456 \
