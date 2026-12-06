@@ -30,7 +30,7 @@ jobs:
           python3 - << 'PYEOF'
           import os, re
 
-          # 1. إنشاء BuildSettings.java في mod.hey.studios.build
+          # 1. إنشاء BuildSettings.java
           os.makedirs("app/src/main/java/mod/hey/studios/build", exist_ok=True)
           with open("app/src/main/java/mod/hey/studios/build/BuildSettings.java", "w") as f:
               f.write("""package mod.hey.studios.build;
@@ -68,12 +68,11 @@ jobs:
           }
           """)
 
-          # 2. قراءة DependencyResolver.kt لتحديد الحزمة الحقيقية لـ BuiltInLibraries وتصحيح الأنواع
+          # 2. إنشاء BuiltInLibraries.java بالنوع الصحيح (java.io.File) ليدعم .toPath() و .resolve()
           resolver_path = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
           with open(resolver_path, "r") as f:
               code = f.read()
 
-          # استخراج الحزمة من سطر import الخاص بـ BuiltInLibraries
           match = re.search(r'import\s+([\w\.]+)\.BuiltInLibraries', code)
           pkg = match.group(1) if match else "mod.build.compiler"
           pkg_dir = "app/src/main/java/" + pkg.replace(".", "/")
@@ -82,11 +81,12 @@ jobs:
           with open(f"{pkg_dir}/BuiltInLibraries.java", "w") as f:
               f.write(f"""package {pkg};
 
+          import java.io.File;
           import java.util.Collections;
           import java.util.List;
 
           public class BuiltInLibraries {{
-              public static final String EXTRACTED_COMPILE_ASSETS_PATH = "";
+              public static final File EXTRACTED_COMPILE_ASSETS_PATH = new File("");
 
               public static List<String> getBuiltInLibraries() {{
                   return Collections.emptyList();
@@ -98,7 +98,7 @@ jobs:
           }}
           """)
 
-          # 3. تصحيح libraryJars إلى List<Path> بدالة آمنة تقبل أي نوع (File أو Path أو String)
+          # 3. تصحيح libraryJars إلى List<Path>
           code = code.replace(
               "compileJar(jar, dependencyClasspath, libraryJars)",
               "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })"
