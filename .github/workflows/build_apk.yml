@@ -25,9 +25,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Fix Missing Classes, Resolve Types and Build APK
+      - name: Configure Missing Classes, Fix Types and Build APK
         run: |
-          # 1. إنشاء ملف BuildSettings.java بجميع الثوابت المطلوبة
+          # 1. إنشاء BuildSettings.java في mod.hey.studios.build
           mkdir -p app/src/main/java/mod/hey/studios/build
           cat << 'EOF' > app/src/main/java/mod/hey/studios/build/BuildSettings.java
           package mod.hey.studios.build;
@@ -65,27 +65,35 @@ jobs:
           }
           EOF
 
-          # 2. إنشاء ملف BuiltInLibraries.java السليم دون المساس ببنية DependencyResolver.kt
-          mkdir -p app/src/main/java/mod/pranav/dependency/resolver
-          cat << 'EOF' > app/src/main/java/mod/pranav/dependency/resolver/BuiltInLibraries.java
-          package mod.pranav.dependency.resolver;
+          # 2. إنشاء BuiltInLibraries.java في الحزمة الصحيحة mod.build مع الثابت EXTRACTED_COMPILE_ASSETS_PATH
+          mkdir -p app/src/main/java/mod/build
+          cat << 'EOF' > app/src/main/java/mod/build/BuiltInLibraries.java
+          package mod.build;
 
           import java.util.Collections;
           import java.util.List;
 
           public class BuiltInLibraries {
+              public static final String EXTRACTED_COMPILE_ASSETS_PATH = "";
+
               public static List<String> getBuiltInLibraries() {
                   return Collections.emptyList();
               }
+
               public static boolean isBuiltInLibrary(String name) {
                   return false;
               }
           }
           EOF
 
-          # 3. تحويل List<String> إلى List<Path> باستخدام Method Reference نظيف بدون أي رموز متداخلة
-          sed -i 's/compileJar(jar, dependencyClasspath, libraryJars)/compileJar(jar, dependencyClasspath, libraryJars.map(java.nio.file.Paths::get))/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
-          sed -i 's/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map(java.nio.file.Paths::get)/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+          # 3. تحويل List<String> إلى List<Path> باستخدام java.io.File(it).toPath() (بدون أي التباس في الأنواع)
+          python3 -c '
+          p = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
+          txt = open(p).read()
+          txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.io.File(it).toPath() })")
+          txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.io.File(it).toPath() }")
+          open(p, "w").write(txt)
+          '
 
           # 4. تجميع الـ APK
           ./gradlew assembleDebug
