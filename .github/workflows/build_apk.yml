@@ -1,4 +1,4 @@
-name: Build Signed Release Sketchware Pro APK
+name: Build Clean Signed Release APK
 
 on:
   workflow_dispatch:
@@ -10,82 +10,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Official Sketchware-Pro (For Missing Build Modules Only)
-        uses: actions/checkout@v4
-        with:
-          repository: Sketchware-Pro/Sketchware-Pro
-          submodules: recursive
-          path: official_base
-
-      - name: Setup Custom Project and Apply Fixes
+      - name: Download and Unzip Updated Project
         run: |
           pip install gdown
-          gdown 17sBPHoqf7sstyfQV_toVUYe4So6pku5g -O custom_project.zip
-          unzip -q -o custom_project.zip
-          rm custom_project.zip
+          gdown 1jp30-nCAUYptropcbjjTm1vy-M7RHGDj -O project.zip
+          unzip -q -o project.zip
+          rm project.zip
 
-          if [ -d "Sketchware-Pro" ]; then
-            mv Sketchware-Pro/* Sketchware-Pro/.* . 2>/dev/null || true
-            rmdir Sketchware-Pro
-          fi
-
-          # استعادة حزم البناء الناقصة فقط
-          mkdir -p app/src/main/java/mod/hey/studios app/src/main/java/mod/jbk app/src/main/java/mod/pranav
-          cp -rn official_base/app/src/main/java/mod/hey/studios/build app/src/main/java/mod/hey/studios/ 2>/dev/null || true
-          cp -rn official_base/app/src/main/java/mod/jbk/build app/src/main/java/mod/jbk/ 2>/dev/null || true
-          cp -rn official_base/app/src/main/java/mod/pranav/build app/src/main/java/mod/pranav/ 2>/dev/null || true
-          cp -rn official_base/app/src/main/java/mod/build app/src/main/java/mod/ 2>/dev/null || true
-          rm -rf official_base
-
-          python3 - << 'PYEOF'
-          import os, glob, xml.etree.ElementTree as ET
-
-          # 1. دمج النصوص الافتراضية في values/strings.xml
-          default_strings_path = "app/src/main/res/values/strings.xml"
-          os.makedirs(os.path.dirname(default_strings_path), exist_ok=True)
-          existing_names = set()
-          if os.path.exists(default_strings_path):
-              tree = ET.parse(default_strings_path)
-              root = tree.getroot()
-              for elem in root.findall("string"):
-                  existing_names.add(elem.get("name"))
-          else:
-              root = ET.Element("resources")
-              tree = ET.ElementTree(root)
-
-          for path in glob.glob("app/src/main/res/values-*/strings.xml"):
-              t = ET.parse(path)
-              for elem in t.getroot().findall("string"):
-                  name = elem.get("name")
-                  if name and name not in existing_names:
-                      root.append(elem)
-                      existing_names.add(name)
-          tree.write(default_strings_path, encoding="utf-8", xml_declaration=True)
-
-          # 2. تصحيح DependencyResolver.kt
-          resolver = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
-          if os.path.exists(resolver):
-              txt = open(resolver).read()
-              txt = txt.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it.toString()) })")
-              txt = txt.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it.toString()) }")
-              open(resolver, "w").write(txt)
-
-          # 3. إصلاح protected void onCreate/onDestroy
-          for java_file in glob.glob("app/src/main/java/pro/sketchware/max/**/*.java", recursive=True):
-              content = open(java_file).read()
-              new_content = content.replace("protected void onCreate(", "public void onCreate(").replace("protected void onDestroy(", "public void onDestroy(")
-              if new_content != content:
-                  open(java_file, "w").write(new_content)
-
-          # 4. إضافة shrinkerSkipped في ProjectBuilder.java
-          pb_path = "app/src/main/java/a/a/a/ProjectBuilder.java"
-          if os.path.exists(pb_path):
-              pb = open(pb_path).read()
-              if "shrinkerSkipped" not in pb:
-                  pb = pb.replace("public class ProjectBuilder {", "public class ProjectBuilder {\n    public boolean shrinkerSkipped = false;", 1)
-                  open(pb_path, "w").write(pb)
-          PYEOF
-
+          for dir in Sketchware-Pro Sketchware-Pro-Max; do
+            if [ -d "$dir" ]; then
+              mv "$dir"/* "$dir"/.* . 2>/dev/null || true
+              rmdir "$dir"
+            fi
+          done
           chmod +x gradlew
 
       - name: Set up JDK 21
@@ -96,28 +33,24 @@ jobs:
 
       - name: Build and Sign Release APK
         run: |
-          # بناء نسخة Release (مع تعطيل فحص Lint لتفادي أي تحذيرات توقف البناء)
           ./gradlew assembleRelease -x lintVitalRelease
 
-          # إنشاء مفتاح توقيع Release Keystore
           keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 \
             -alias sketchware_key -storepass 123456 -keypass 123456 \
-            -dname "CN=SketchwarePro, OU=Dev, O=Custom, L=Cairo, S=Cairo, C=EG"
+            -dname "CN=SketchwareProMax, OU=Dev, O=Custom, L=Cairo, S=Cairo, C=EG"
 
-          # تحديد أدوات Android SDK (zipalign و apksigner)
           BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
           UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
 
-          # محاذاة وتوقيع الـ APK
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" aligned_release.apk
           "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-key-alias sketchware_key \
             --ks-pass pass:123456 --key-pass pass:123456 \
-            --out Sketchware-Pro-Release-Signed.apk aligned_release.apk
+            --out Sketchware-Pro-Max-Release-Signed.apk aligned_release.apk
 
-      - name: Upload Signed Release APK and Keystore
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Sketchware-Pro-Signed-Release
+          name: Sketchware-Pro-Max-Signed-Release
           path: |
-            Sketchware-Pro-Release-Signed.apk
+            Sketchware-Pro-Max-Release-Signed.apk
             release.jks
