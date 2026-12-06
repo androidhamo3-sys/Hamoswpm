@@ -25,9 +25,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Create BuildSettings, Fix Code and Build APK
+      - name: Fix BuildSettings, DependencyResolver and Build APK
         run: |
-          # 1. إنشاء ملف BuildSettings المفقود بالـ package المطلوب
+          # 1. إنشاء BuildSettings.java بجميع الثوابت المطلوبة في المشروع
           mkdir -p app/src/main/java/mod/hey/studios/build
           cat << 'EOF' > app/src/main/java/mod/hey/studios/build/BuildSettings.java
           package mod.hey.studios.build;
@@ -40,6 +40,8 @@ jobs:
               public static final String SETTING_INCREMENTAL_BUILD_ACTIVE = "incremental_build_active";
               public static final String SETTING_ENABLE_LOGCAT = "enable_logcat";
               public static final String SETTING_OUTPUT_FORMAT = "output_format";
+              public static final String SETTING_ANDROID_JAR_PATH = "android_jar_path";
+              public static final String SETTING_CLASSPATH = "classpath";
 
               public static final String SETTING_JAVA_VERSION_1_7 = "1.7";
               public static final String SETTING_JAVA_VERSION_1_8 = "1.8";
@@ -63,11 +65,26 @@ jobs:
           }
           EOF
 
-          # 2. إصلاح List<File> إلى List<Path> في DependencyResolver.kt
-          sed -i 's/compileJar(jar, dependencyClasspath, libraryJars)/compileJar(jar, dependencyClasspath, libraryJars.map { it.toPath() })/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
-          sed -i 's/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars/dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { it.toPath() }/g' app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt
+          # 2. استبدال دالة الاستدعاء في DependencyResolver.kt لتعمل مباشرة بدون الاعتماد على BuiltInLibraries
+          python3 -c '
+          path = "app/src/main/java/mod/pranav/dependency/resolver/DependencyResolver.kt"
+          with open(path, "r") as f:
+              content = f.read()
 
-          # 3. تجميع الـ APK بدون تفاصيل مطولة
+          # حذف سطر استدعاء BuiltInLibraries المفقود
+          lines = [line for line in content.splitlines() if "BuiltInLibraries" not in line]
+          content = "\n".join(lines)
+
+          # تصحيح تحويل المسارات إلى Path
+          content = content.replace("libraryJars.map { it.toPath() }", "libraryJars.map { java.nio.file.Paths.get(it) }")
+          content = content.replace("compileJar(jar, dependencyClasspath, libraryJars)", "compileJar(jar, dependencyClasspath, libraryJars.map { java.nio.file.Paths.get(it) })")
+          content = content.replace("dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars", "dependencyClasspath.toMutableList().apply { remove(jar) }, libraryJars.map { java.nio.file.Paths.get(it) }")
+
+          with open(path, "w") as f:
+              f.write(content)
+          '
+
+          # 3. بناء الـ APK
           ./gradlew assembleDebug
 
       - name: Upload APK
