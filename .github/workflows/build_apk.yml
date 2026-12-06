@@ -25,6 +25,14 @@ jobs:
           done
           chmod +x gradlew
 
+      - name: Fix Override Access Privileges
+        run: |
+          sed -i 's/protected void onCreate(/public void onCreate(/g' \
+            app/src/main/java/pro/sketchware/max/manifest/ui/ManifestEditorActivity.java \
+            app/src/main/java/pro/sketchware/max/manifest/ui/FullManifestEditorActivity.java
+          sed -i 's/protected void onDestroy(/public void onDestroy(/g' \
+            app/src/main/java/pro/sketchware/max/manifest/ui/FullManifestEditorActivity.java
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
